@@ -6,10 +6,11 @@ import {
   useRef,
   useState,
 } from 'react';
-import { errorMessage, updateDocument } from '../api';
-import { formatUpdatedFull } from '../lib/format';
+import { errorMessage, exportDocumentPdf, updateDocument } from '../api';
+import { formatUpdatedFull, pdfFilename } from '../lib/format';
 import type { DocumentDetail, DocumentPatch, Share } from '../types';
-import { IconCheck, IconShare } from './icons';
+import { IconCheck, IconDownload, IconHistory, IconShare } from './icons';
+import { HistoryPanel } from './HistoryPanel';
 import { SharePanel } from './SharePanel';
 import {
   type BlockTag,
@@ -25,15 +26,32 @@ export interface EditorHandle {
    * when a save failed, so callers can avoid switching away from dirty state.
    */
   flush: () => Promise<boolean>;
+  /**
+   * Pause autosave and treat the current draft as acknowledged. Used while a
+   * version restore is in flight so no stale save can overwrite the restored
+   * content. Pair with `resume` when the restore fails.
+   */
+  suspend: () => void;
+  /** Re-enable autosave after a failed restore and save edits made meanwhile. */
+  resume: () => void;
 }
 
 interface DocumentEditorProps {
   doc: DocumentDetail;
   userId: string;
+  /** Whether the version history panel is open (owned by the app so it survives remounts). */
+  historyOpen: boolean;
+  onHistoryOpenChange: (open: boolean) => void;
   /** Called after each successful PATCH so the app can refresh metadata and lists. */
   onSaved: (detail: DocumentDetail) => void;
   /** Called after sharing changes return from the API. */
   onSharesChange: (shares: Share[]) => void;
+  /**
+   * Restore a snapshot as the current document. The app flushes pending edits,
+   * calls the API, applies the returned document and remounts the editor.
+   * Rejects with an error when the restore fails.
+   */
+  onRestoreVersion: (versionId: string) => Promise<void>;
 }
 
 type SaveStatus = 'saved' | 'unsaved' | 'saving' | 'error';
@@ -65,7 +83,18 @@ function accessLabel(access: DocumentDetail['access']): string {
  * (its innerHTML is never rewritten on keystrokes or save responses).
  */
 export const DocumentEditor = forwardRef<EditorHandle, DocumentEditorProps>(
-  function DocumentEditor({ doc, userId, onSaved, onSharesChange }, ref) {
+  function DocumentEditor(
+    {
+      doc,
+      userId,
+      historyOpen,
+      onHistoryOpenChange,
+      onSaved,
+      onSharesChange,
+      onRestoreVersion,
+    },
+    ref,
+  ) {
     const canEdit = doc.access !== 'read';
     const isOwner = doc.access === 'owner';
 
@@ -74,6 +103,9 @@ export const DocumentEditor = forwardRef<EditorHandle, DocumentEditorProps>(
     const [saveError, setSaveError] = useState<string | null>(null);
     const [shareOpen, setShareOpen] = useState(false);
     const [toolbarState, setToolbarState] = useState<ToolbarState>(EMPTY_TOOLBAR_STATE);
+    const [restoring, setRestoring] = useState(false);
+    const [exportingPdf, setExportingPdf] = useState(false);
+    const [exportError, setExportError] = useState<string | null>(null);
 
     const contentRef = useRef<HTMLDivElement>(null);
     const titleRef = useRef(doc.title);
@@ -82,6 +114,9 @@ export const DocumentEditor = forwardRef<EditorHandle, DocumentEditorProps>(
     const userIdRef = useRef(userId);
     const onSavedRef = useRef(onSaved);
     const mountedRef = useRef(true);
+    const suspendedRef = useRef(false);
+    const restoringRef = useRef(false);
+    const exportingPdfRef = useRef(false);
 
     // Draft tracking: a revision counter lets stale save responses be ignored.
     const revisionRef = useRef(0);
@@ -107,7 +142,7 @@ export const DocumentEditor = forwardRef<EditorHandle, DocumentEditorProps>(
     }
 
     function scheduleAutosave(): void {
-      if (!canEditRef.current) return;
+      if (!canEditRef.current || suspendedRef.current) return;
       clearTimer();
       timerRef.current = window.setTimeout(() => {
         timerRef.current = null;
@@ -122,6 +157,7 @@ export const DocumentEditor = forwardRef<EditorHandle, DocumentEditorProps>(
      */
     async function saveNow(mode: SaveMode): Promise<boolean> {
       if (!canEditRef.current) return true;
+      if (suspendedRef.current) return true;
       if (mode !== 'auto') clearTimer();
 
       if (inFlightRef.current) {
@@ -196,6 +232,31 @@ export const DocumentEditor = forwardRef<EditorHandle, DocumentEditorProps>(
       return saveNow('flush');
     }
 
+    /**
+     * Stop the autosave loop while a restore is in flight. The caller flushes
+     * first, so marking the current revision as saved leaves nothing pending;
+     * any save that was already in flight has completed by then.
+     */
+    function suspend(): void {
+      suspendedRef.current = true;
+      clearTimer();
+      savedRevisionRef.current = revisionRef.current;
+      if (mountedRef.current) {
+        setStatus('saved');
+        setSaveError(null);
+      }
+    }
+
+    /** Undo `suspend` after a failed restore and resume saving local edits. */
+    function resume(): void {
+      if (!suspendedRef.current) return;
+      suspendedRef.current = false;
+      if (isDirty()) {
+        if (mountedRef.current) setStatus('unsaved');
+        scheduleAutosave();
+      }
+    }
+
     function markDirty(): void {
       revisionRef.current += 1;
       setStatus('unsaved');
@@ -257,7 +318,7 @@ export const DocumentEditor = forwardRef<EditorHandle, DocumentEditorProps>(
       return () => window.removeEventListener('keydown', handleKeyDown);
     }, []);
 
-    useImperativeHandle(ref, () => ({ flush }), []);
+    useImperativeHandle(ref, () => ({ flush, suspend, resume }), []);
 
     /* ------------------------------ formatting ----------------------------- */
 
@@ -362,6 +423,49 @@ export const DocumentEditor = forwardRef<EditorHandle, DocumentEditorProps>(
       void saveNow('manual');
     }
 
+    /* -------------------------- history and export ------------------------- */
+
+    async function handleRestoreFromHistory(versionId: string): Promise<void> {
+      if (restoringRef.current) return;
+      restoringRef.current = true;
+      setRestoring(true);
+      try {
+        await onRestoreVersion(versionId);
+      } finally {
+        restoringRef.current = false;
+        if (mountedRef.current) setRestoring(false);
+      }
+    }
+
+    async function handleExportPdf(): Promise<void> {
+      if (exportingPdfRef.current) return;
+      exportingPdfRef.current = true;
+      setExportingPdf(true);
+      setExportError(null);
+      try {
+        const blob = await exportDocumentPdf(userIdRef.current, docIdRef.current);
+        const url = URL.createObjectURL(blob);
+        try {
+          const link = document.createElement('a');
+          link.href = url;
+          link.download = pdfFilename(titleRef.current);
+          link.rel = 'noopener';
+          link.style.display = 'none';
+          document.body.appendChild(link);
+          link.click();
+          link.remove();
+        } finally {
+          // Revoking too eagerly can cancel the download in some browsers.
+          window.setTimeout(() => URL.revokeObjectURL(url), 1500);
+        }
+      } catch (error) {
+        if (mountedRef.current) setExportError(errorMessage(error));
+      } finally {
+        exportingPdfRef.current = false;
+        if (mountedRef.current) setExportingPdf(false);
+      }
+    }
+
     /* -------------------------------- render ------------------------------- */
 
     const ownerLine =
@@ -402,14 +506,24 @@ export const DocumentEditor = forwardRef<EditorHandle, DocumentEditorProps>(
               className="doc-title-input"
               value={title}
               onChange={(event) => handleTitleChange(event.target.value)}
-              readOnly={!canEdit}
+              readOnly={!canEdit || restoring}
               maxLength={200}
               placeholder={DEFAULT_TITLE}
               aria-label="Document title"
               autoComplete="off"
-              spellCheck={canEdit}
+              spellCheck={canEdit && !restoring}
             />
             <div className="editor-header__actions">
+              <button
+                type="button"
+                className={historyOpen ? 'btn btn--ghost is-active' : 'btn btn--ghost'}
+                aria-expanded={historyOpen}
+                aria-controls="history-panel"
+                title="Version history"
+                onClick={() => onHistoryOpenChange(!historyOpen)}
+              >
+                <IconHistory size={18} /> History
+              </button>
               {isOwner && (
                 <button
                   type="button"
@@ -421,13 +535,27 @@ export const DocumentEditor = forwardRef<EditorHandle, DocumentEditorProps>(
                   <IconShare size={18} /> Share
                 </button>
               )}
+              <button
+                type="button"
+                className="btn btn--outline"
+                title="Export this document as a PDF"
+                onClick={() => void handleExportPdf()}
+                disabled={exportingPdf}
+              >
+                {exportingPdf ? (
+                  <span className="spinner spinner--sm" aria-hidden="true" />
+                ) : (
+                  <IconDownload size={18} />
+                )}
+                {exportingPdf ? 'Exporting…' : 'Export PDF'}
+              </button>
               {canEdit && (
                 <button
                   type="button"
                   className="btn btn--primary"
                   title="Save (Ctrl+S)"
                   onClick={handleManualSave}
-                  disabled={status === 'saving'}
+                  disabled={status === 'saving' || restoring}
                 >
                   Save
                 </button>
@@ -456,11 +584,23 @@ export const DocumentEditor = forwardRef<EditorHandle, DocumentEditorProps>(
               />
             </div>
           )}
+
+          {historyOpen && (
+            <div id="history-panel" className="editor-header__history">
+              <HistoryPanel
+                docId={doc.id}
+                userId={userId}
+                access={doc.access}
+                onRestore={handleRestoreFromHistory}
+                onClose={() => onHistoryOpenChange(false)}
+              />
+            </div>
+          )}
         </header>
 
         <div className="editor-toolbar-row">
           <Toolbar
-            disabled={!canEdit}
+            disabled={!canEdit || restoring}
             state={toolbarState}
             onFormat={handleFormat}
             onBlockChange={handleBlockChange}
@@ -485,6 +625,29 @@ export const DocumentEditor = forwardRef<EditorHandle, DocumentEditorProps>(
           </div>
         )}
 
+        {exportError && (
+          <div className="notice notice--error" role="alert">
+            <div className="notice__body">
+              <strong>Export failed.</strong> {exportError}
+            </div>
+            <button
+              type="button"
+              className="btn btn--small btn--outline"
+              onClick={() => setExportError(null)}
+            >
+              Dismiss
+            </button>
+          </div>
+        )}
+
+        {restoring && (
+          <div className="notice notice--info" role="status">
+            <div className="notice__body">
+              <span className="spinner spinner--sm" aria-hidden="true" /> Restoring version…
+            </div>
+          </div>
+        )}
+
         {doc.access === 'read' && (
           <div className="notice notice--info" role="note">
             <div className="notice__body">
@@ -504,16 +667,16 @@ export const DocumentEditor = forwardRef<EditorHandle, DocumentEditorProps>(
 
         <div
           ref={contentRef}
-          className={canEdit ? 'editor-content' : 'editor-content is-readonly'}
-          contentEditable={canEdit}
+          className={canEdit && !restoring ? 'editor-content' : 'editor-content is-readonly'}
+          contentEditable={canEdit && !restoring}
           suppressContentEditableWarning
           role="textbox"
           aria-multiline="true"
           aria-label="Document content"
-          aria-readonly={!canEdit}
+          aria-readonly={!canEdit || restoring}
           tabIndex={0}
-          spellCheck={canEdit}
-          data-placeholder={canEdit ? 'Start typing…' : undefined}
+          spellCheck={canEdit && !restoring}
+          data-placeholder={canEdit && !restoring ? 'Start typing…' : undefined}
           onInput={handleContentInput}
           onKeyUp={refreshToolbarState}
           onMouseUp={refreshToolbarState}

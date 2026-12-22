@@ -2,9 +2,11 @@
 from __future__ import annotations
 
 import html
+import io
 import re
 
 import markdown as markdown_lib
+import mammoth
 import nh3
 
 ALLOWED_TAGS = frozenset(
@@ -30,6 +32,14 @@ ALLOWED_TAGS = frozenset(
         "code",
         "pre",
         "a",
+        # Preserved from .docx tables.
+        "table",
+        "thead",
+        "tbody",
+        "tfoot",
+        "tr",
+        "th",
+        "td",
     }
 )
 ALLOWED_ATTRIBUTES = {"a": {"href"}}
@@ -37,6 +47,10 @@ ALLOWED_URL_SCHEMES = {"http", "https", "mailto"}
 CLEAN_CONTENT_TAGS = {"script", "style"}
 
 _PARAGRAPH_BREAK = re.compile(r"\n\s*\n")
+
+
+class DocxConversionError(ValueError):
+    """Raised when an uploaded .docx file cannot be parsed."""
 
 
 def sanitize_html(value: str) -> str:
@@ -81,3 +95,26 @@ def markdown_to_html(text: str) -> str:
     """Convert Markdown to HTML and pass the result through the sanitizer."""
     rendered = markdown_lib.markdown(text, extensions=["fenced_code", "sane_lists"])
     return sanitize_html(rendered)
+
+
+def docx_to_html(data: bytes) -> str:
+    """Convert a .docx file to sanitized HTML.
+
+    Headings, paragraphs, emphasis, underline, lists and tables are preserved;
+    images are dropped because the editor has no image support (and the
+    sanitizer would strip them anyway). Malformed input raises
+    ``DocxConversionError``.
+    """
+
+    def _drop_image(image):  # mammoth image-converter callback
+        return []
+
+    try:
+        result = mammoth.convert_to_html(
+            io.BytesIO(data),
+            style_map="u => u",
+            convert_image=_drop_image,
+        )
+    except Exception as exc:  # mammoth surfaces zip/XML errors from several layers
+        raise DocxConversionError("Could not read the .docx file.") from exc
+    return sanitize_html(result.value)

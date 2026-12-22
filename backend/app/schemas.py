@@ -70,6 +70,22 @@ class DocumentListOut(BaseModel):
     shared: list[Summary]
 
 
+class VersionSummary(BaseModel):
+    id: int
+    document_id: int
+    title: str
+    created_by: UserOut | None
+    created_at: str
+
+
+class VersionDetail(VersionSummary):
+    content: str
+
+
+class VersionListOut(BaseModel):
+    versions: list[VersionSummary]
+
+
 class DocumentCreate(BaseModel):
     title: str | None = None
     content: str | None = None

@@ -29,3 +29,6 @@ dist-ssr/
 .DS_Store
 .idea/
 .vscode/
+
+# Local live-deployment runtime (PIDs, logs, cloudflared binary, tunnel URL)
+.run/

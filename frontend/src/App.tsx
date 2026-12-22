@@ -7,6 +7,7 @@ import {
   fetchDocument,
   fetchDocuments,
   fetchUsers,
+  restoreVersion,
   uploadDocument,
 } from './api';
 import { DocumentEditor, type EditorHandle } from './components/DocumentEditor';
@@ -23,7 +24,7 @@ import type {
 
 const USER_STORAGE_KEY = 'ajaia-docs:selected-user';
 const HASH_PREFIX = '#/doc/';
-const MAX_UPLOAD_BYTES = 2 * 1024 * 1024;
+const MAX_UPLOAD_BYTES = 10 * 1024 * 1024;
 const DEFAULT_TITLE = 'Untitled document';
 
 type ToastKind = 'success' | 'error' | 'info';
@@ -85,11 +86,11 @@ function storeUserId(id: string): void {
 
 function uploadValidationError(file: File): string | null {
   const name = file.name.toLowerCase();
-  if (!name.endsWith('.txt') && !name.endsWith('.md')) {
-    return 'Unsupported file type. Choose a .txt or .md file.';
+  if (!name.endsWith('.txt') && !name.endsWith('.md') && !name.endsWith('.docx')) {
+    return 'Unsupported file type. Choose a .txt, .md or .docx file.';
   }
   if (file.size > MAX_UPLOAD_BYTES) {
-    return 'That file is too large. The maximum upload size is 2 MB.';
+    return 'That file is too large. The maximum upload size is 10 MB.';
   }
   return null;
 }
@@ -119,6 +120,9 @@ export default function App() {
   const [docReloadTick, setDocReloadTick] = useState(0);
   // Incremented on every successful load so the editor remounts with fresh content.
   const [editorNonce, setEditorNonce] = useState(0);
+  // Owned here (not by the editor) so an open History panel survives the
+  // editor remount after a restore.
+  const [historyOpen, setHistoryOpen] = useState(false);
 
   const [creating, setCreating] = useState(false);
   const [uploading, setUploading] = useState(false);
@@ -240,6 +244,11 @@ export default function App() {
   const refreshLists = useCallback(() => {
     setListsReloadTick((tick) => tick + 1);
   }, []);
+
+  // Switching documents or accounts closes the history panel.
+  useEffect(() => {
+    setHistoryOpen(false);
+  }, [docId, userId]);
 
   /* -------------------------------- document load ---------------------------- */
   useEffect(() => {
@@ -529,6 +538,66 @@ export default function App() {
     setDoc((previous) => (previous ? { ...previous, shares } : previous));
   }, []);
 
+  /**
+   * Restore a snapshot as the current document. Pending edits are flushed
+   * first, autosave is suspended while the request is in flight, and on
+   * success the editor is remounted with the returned content so no stale
+   * draft (or stale save) can survive.
+   */
+  const handleRestoreVersion = useCallback(
+    async (versionId: string): Promise<void> => {
+      const currentUserId = userIdRef.current;
+      const currentDocId = docIdRef.current;
+      if (!currentUserId || !currentDocId) {
+        throw new Error('Open a document before restoring a version.');
+      }
+
+      const saved = await flushEditor();
+      if (!saved) {
+        throw new Error(
+          'Couldn’t save your current changes, so the version was not restored. Retry the save and try again.',
+        );
+      }
+      if (userIdRef.current !== currentUserId || docIdRef.current !== currentDocId) {
+        throw new Error(
+          'The open document changed before the restore started. Open it again and try once more.',
+        );
+      }
+
+      // flush() has saved every edit, so suspending cannot lose anything; it
+      // only prevents a later autosave from overwriting the restored content.
+      editorRef.current?.suspend();
+
+      try {
+        const restored = await restoreVersion(currentUserId, currentDocId, versionId);
+
+        if (
+          userIdRef.current !== currentUserId ||
+          docIdRef.current !== currentDocId ||
+          !docIdRef.current
+        ) {
+          // The user navigated away while the restore was running. Don't
+          // overwrite whatever they are looking at now.
+          refreshLists();
+          addToast('success', `Restored “${restored.title || DEFAULT_TITLE}”.`);
+          return;
+        }
+
+        setDoc(restored);
+        setEditorNonce((nonce) => nonce + 1);
+        // The remounted panel reloads the history, including the newest entry.
+        setHistoryOpen(true);
+        refreshLists();
+        addToast('success', `Restored version “${restored.title || DEFAULT_TITLE}”.`);
+      } catch (error) {
+        // Keep the current editor content; let it autosave again.
+        editorRef.current?.resume();
+        throw error;
+      }
+    },
+    [addToast, flushEditor, refreshLists],
+  );
+
   /* ---------------------------------- render --------------------------------- */
 
   const retryUsers = () => setUsersReloadTick((tick) => tick + 1);
@@ -579,8 +648,11 @@ export default function App() {
         ref={editorRef}
         doc={doc}
         userId={userId}
+        historyOpen={historyOpen}
+        onHistoryOpenChange={setHistoryOpen}
         onSaved={handleDocSaved}
         onSharesChange={handleSharesChange}
+        onRestoreVersion={handleRestoreVersion}
       />
     );
   } else {
@@ -591,8 +663,8 @@ export default function App() {
         </span>
         <h1 className="state-panel__title">No document open</h1>
         <p className="state-panel__text">
-          Pick a document from the sidebar, create a new one, or upload a .txt or .md file (up to
-          2 MB).
+          Pick a document from the sidebar, create a new one, or upload a .txt, .md or .docx file
+          (up to 10 MB).
         </p>
         <button
           type="button"

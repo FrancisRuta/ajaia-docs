@@ -45,3 +45,17 @@ export interface DocumentPatch {
   title?: string;
   content?: string;
 }
+
+/** A saved snapshot of a document (newest first in the versions list). */
+export interface VersionSummary {
+  id: string;
+  document_id: string;
+  title: string;
+  created_by: User | null;
+  created_at: string;
+}
+
+/** A snapshot including its sanitized HTML content. */
+export interface VersionDetail extends VersionSummary {
+  content: string;
+}

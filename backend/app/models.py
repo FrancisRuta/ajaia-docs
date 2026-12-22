@@ -1,4 +1,4 @@
-"""ORM models: users, documents and document shares."""
+"""ORM models: users, documents, document shares and version history."""
 from __future__ import annotations
 
 from datetime import datetime
@@ -46,6 +46,12 @@ class Document(Base):
         cascade="all, delete-orphan",
         passive_deletes=True,
     )
+    versions: Mapped[list["DocumentVersion"]] = relationship(
+        back_populates="document",
+        cascade="all, delete-orphan",
+        passive_deletes=True,
+        order_by="DocumentVersion.id",
+    )
 
 
 class DocumentShare(Base):
@@ -68,3 +74,25 @@ class DocumentShare(Base):
 
     document: Mapped[Document] = relationship(back_populates="shares")
     shared_with: Mapped[User] = relationship(lazy="joined")
+
+
+class DocumentVersion(Base):
+    """An immutable snapshot of a document's title and sanitized content."""
+
+    __tablename__ = "document_versions"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    document_id: Mapped[int] = mapped_column(
+        ForeignKey("documents.id", ondelete="CASCADE"), index=True, nullable=False
+    )
+    title: Mapped[str] = mapped_column(String(200), nullable=False)
+    content: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    created_by_id: Mapped[int | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL"), index=True, nullable=True
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utcnow
+    )
+
+    document: Mapped[Document] = relationship(back_populates="versions")
+    created_by: Mapped[User | None] = relationship(lazy="joined")

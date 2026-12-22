@@ -58,5 +58,28 @@ export function initialsFor(name: string, email: string): string {
 
 /** Strip the extension from an uploaded file name to propose a document title. */
 export function titleFromFilename(filename: string): string {
-  return filename.replace(/\.(txt|md)$/i, '').trim();
+  return filename.replace(/\.(txt|md|docx)$/i, '').trim();
+}
+
+/**
+ * Build a safe download filename for a PDF export from the document title.
+ * Strips path/control characters, trims leading/trailing dots and spaces, and
+ * falls back to "document.pdf" when nothing usable is left.
+ */
+export function pdfFilename(title: string): string {
+  const base = title
+    .replace(/\.pdf$/i, '')
+    // Control characters and characters that are invalid in file names.
+    .replace(/[\u0000-\u001f\u007f]/g, ' ')
+    .replace(/[\\/:*?"<>|]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 100)
+    .replace(/^\.+/, '')
+    .replace(/[. ]+$/g, '');
+  // Reserved Windows device names cannot be used as a file name.
+  if (!base || /^(con|prn|aux|nul|com[1-9]|lpt[1-9])$/i.test(base)) {
+    return 'document.pdf';
+  }
+  return `${base}.pdf`;
 }

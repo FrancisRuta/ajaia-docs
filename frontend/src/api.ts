@@ -7,15 +7,20 @@ import type {
   Permission,
   Share,
   User,
+  VersionDetail,
+  VersionSummary,
 } from './types';
 
 /**
- * Base URL for the FastAPI backend. Configure with VITE_API_BASE_URL; when it
- * is unset (or empty) the app talks to http://localhost:8000.
+ * Base URL for the FastAPI backend. Configure with VITE_API_BASE_URL.
+ *
+ * An explicitly empty value at build time builds same-origin relative requests
+ * (`/api/...`), which is what single-origin production hosting needs. Only an
+ * absent variable falls back to http://localhost:8000 for local development —
+ * do not use a truthiness fallback here, or the empty override would be lost.
  */
-export const API_BASE_URL = (
-  import.meta.env.VITE_API_BASE_URL?.trim() || 'http://localhost:8000'
-).replace(/\/+$/, '');
+const configuredBaseUrl = import.meta.env.VITE_API_BASE_URL ?? 'http://localhost:8000';
+export const API_BASE_URL = configuredBaseUrl.trim().replace(/\/+$/, '');
 
 /** An error returned by the API (or a transport failure, status === 0). */
 export class ApiError extends Error {
@@ -71,6 +76,22 @@ interface RawShareList {
   shares: RawShare[];
 }
 
+interface RawVersionSummary {
+  id: RawId;
+  document_id: RawId;
+  title: string;
+  created_by: RawUser | null;
+  created_at: string;
+}
+
+interface RawVersionDetail extends RawVersionSummary {
+  content?: string | null;
+}
+
+interface RawVersionList {
+  versions: RawVersionSummary[];
+}
+
 function normalizeUser(raw: RawUser): User {
   return { id: String(raw.id), email: raw.email, name: raw.name };
 }
@@ -101,6 +122,23 @@ function normalizeDetail(raw: RawDetail): DocumentDetail {
     created_at: raw.created_at,
     updated_at: raw.updated_at,
     shares: Array.isArray(raw.shares) ? raw.shares.map(normalizeShare) : [],
+  };
+}
+
+function normalizeVersionSummary(raw: RawVersionSummary): VersionSummary {
+  return {
+    id: String(raw.id),
+    document_id: String(raw.document_id),
+    title: typeof raw.title === 'string' ? raw.title : '',
+    created_by: raw.created_by ? normalizeUser(raw.created_by) : null,
+    created_at: raw.created_at,
+  };
+}
+
+function normalizeVersionDetail(raw: RawVersionDetail): VersionDetail {
+  return {
+    ...normalizeVersionSummary(raw),
+    content: typeof raw.content === 'string' ? raw.content : '',
   };
 }
 
@@ -277,7 +315,94 @@ export async function revokeShare(
   );
 }
 
-/** POST /api/documents/upload — multipart upload of a .txt/.md file (201). */
+/** GET /api/documents/{id}/versions — snapshot history, newest first. */
+export async function fetchVersions(
+  userId: string,
+  id: string,
+): Promise<VersionSummary[]> {
+  const raw = await request<RawVersionList>(
+    `/api/documents/${encodeURIComponent(id)}/versions`,
+    { userId },
+  );
+  const versions = Array.isArray(raw.versions)
+    ? raw.versions.map(normalizeVersionSummary)
+    : [];
+  // The contract already returns newest first; sort defensively so an older
+  // snapshot never appears above a newer one.
+  return versions.sort((a, b) => {
+    const left = Date.parse(a.created_at);
+    const right = Date.parse(b.created_at);
+    if (Number.isNaN(left) || Number.isNaN(right)) return 0;
+    return right - left;
+  });
+}
+
+/** GET /api/documents/{id}/versions/{versionId} — snapshot with content. */
+export async function fetchVersion(
+  userId: string,
+  id: string,
+  versionId: string,
+): Promise<VersionDetail> {
+  const raw = await request<RawVersionDetail>(
+    `/api/documents/${encodeURIComponent(id)}/versions/${encodeURIComponent(versionId)}`,
+    { userId },
+  );
+  return normalizeVersionDetail(raw);
+}
+
+/** POST /api/documents/{id}/versions/{versionId}/restore — restore a snapshot. */
+export async function restoreVersion(
+  userId: string,
+  id: string,
+  versionId: string,
+): Promise<DocumentDetail> {
+  const raw = await request<RawDetail>(
+    `/api/documents/${encodeURIComponent(id)}/versions/${encodeURIComponent(versionId)}/restore`,
+    { method: 'POST', userId },
+  );
+  return normalizeDetail(raw);
+}
+
+/**
+ * GET /api/documents/{id}/export/pdf — download the generated PDF.
+ *
+ * The response is binary, so this bypasses the JSON request helper. Non-OK
+ * responses still carry {"detail": string} and become an ApiError.
+ */
+export async function exportDocumentPdf(userId: string, id: string): Promise<Blob> {
+  let response: Response;
+  try {
+    response = await fetch(
+      `${API_BASE_URL}/api/documents/${encodeURIComponent(id)}/export/pdf`,
+      { method: 'GET', headers: { 'X-User-Id': userId } },
+    );
+  } catch {
+    throw new ApiError(
+      0,
+      'Cannot reach the server. Check that the API is running and try again.',
+    );
+  }
+
+  if (!response.ok) {
+    let message = `Request failed with status ${response.status}.`;
+    try {
+      const payload: unknown = await response.json();
+      const detail = detailFromPayload(payload);
+      if (detail) message = detail;
+    } catch {
+      // Non-JSON error body; keep the generic message.
+    }
+    throw new ApiError(response.status, message);
+  }
+
+  try {
+    return await response.blob();
+  } catch {
+    throw new ApiError(response.status, 'The server returned an unreadable response.');
+  }
+}
+
+/** POST /api/documents/upload — multipart upload of a .txt/.md/.docx file (201). */
 export async function uploadDocument(
   userId: string,
   file: File,

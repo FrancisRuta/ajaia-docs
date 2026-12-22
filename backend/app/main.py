@@ -2,12 +2,14 @@
 from __future__ import annotations
 
 from contextlib import asynccontextmanager
+from pathlib import Path
 from typing import AsyncIterator, Iterable
 
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
+from fastapi.staticfiles import StaticFiles
 
 from .config import Settings
 from .database import build_engine, build_session_factory, init_db
@@ -15,6 +17,27 @@ from .routes import router as api_router
 
 CORS_METHODS = ["GET", "POST", "PATCH", "DELETE", "OPTIONS"]
 CORS_HEADERS = ["X-User-Id", "Content-Type"]
+
+
+def _resolve_frontend_dist(raw: str) -> Path:
+    """Validate FRONTEND_DIST so a bad deployment fails at startup, not on request."""
+    path = Path(raw)
+    if not path.exists():
+        raise RuntimeError(
+            f"FRONTEND_DIST is set to '{raw}', but that path does not exist. "
+            "Point it at the built frontend directory (for example frontend/dist)."
+        )
+    if not path.is_dir():
+        raise RuntimeError(
+            f"FRONTEND_DIST is set to '{raw}', but that path is not a directory. "
+            "Point it at the built frontend directory (for example frontend/dist)."
+        )
+    if not (path / "index.html").is_file():
+        raise RuntimeError(
+            f"FRONTEND_DIST is set to '{raw}', but it does not contain an index.html file. "
+            "Build the frontend first (npm run build) or unset FRONTEND_DIST."
+        )
+    return path
 
 
 async def _validation_exception_handler(
@@ -44,6 +67,11 @@ def create_app(
     """Build an application instance; tests pass an isolated ``database_url``."""
     settings = Settings.from_env().with_overrides(
         database_url=database_url, allowed_origins=allowed_origins
+    )
+    frontend_dist = (
+        _resolve_frontend_dist(settings.frontend_dist)
+        if settings.frontend_dist
+        else None
     )
     engine = build_engine(settings.database_url)
     session_factory = build_session_factory(engine)
@@ -75,6 +103,12 @@ def create_app(
     )
     application.add_exception_handler(RequestValidationError, _validation_exception_handler)
     application.include_router(api_router)
+    if frontend_dist is not None:
+        # Mounted after the API router so /api/* routes always win. The SPA uses
+        # hash routing, so no history-mode fallback is needed.
+        application.mount(
+            "/", StaticFiles(directory=str(frontend_dist), html=True), name="frontend"
+        )
     return application
 
 

@@ -189,14 +189,14 @@ export function Sidebar({
         <input
           ref={fileInputRef}
           type="file"
-          accept=".txt,.md"
+          accept=".txt,.md,.docx"
           className="sr-only"
           tabIndex={-1}
           aria-hidden="true"
           onChange={handleFilePicked}
           disabled={!userId || uploading || creating}
         />
-        <p className="sidebar__hint">.txt or .md, up to 2 MB</p>
+        <p className="sidebar__hint">.txt, .md or .docx, up to 10 MB</p>
       </div>
 
       {listsError && (

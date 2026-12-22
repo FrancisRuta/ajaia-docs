@@ -73,6 +73,23 @@ export function IconRefresh(props: IconProps) {
   );
 }
 
+export function IconHistory(props: IconProps) {
+  return (
+    <svg {...base(props)}>
+      <path d="M12 4a8 8 0 1 1-6.9 4H3l3-3 3 3H6.2A6 6 0 1 0 12 6V4Z" />
+      <path d="M11 8h2v4.6l3 1.7-1 1.8-4-2.2V8Z" />
+    </svg>
+  );
+}
+
+export function IconDownload(props: IconProps) {
+  return (
+    <svg {...base(props)}>
+      <path d="M11 4h2v8.2l2.6-2.6 1.4 1.4-5 5-5-5 1.4-1.4L11 12.2V4ZM5 18h14v2H5v-2Z" />
+    </svg>
+  );
+}
+
 export function IconDocument(props: IconProps) {
   return (
     <svg {...base(props)}>
