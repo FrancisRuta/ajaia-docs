@@ -1,0 +1,39 @@
+# Render Blueprint for the Ajaia Docs FastAPI backend.
+#
+# Deploy: Render Dashboard -> New -> Blueprint -> pick this repository.
+# Render reads this file from the repo root and creates one free Python web
+# service that runs the backend in ./backend.
+#
+# After the frontend is deployed on Vercel, replace the ALLOWED_ORIGINS
+# placeholder below with the exact Vercel origin (scheme + host, no trailing
+# slash), e.g. "https://ajaia-docs.vercel.app". Multiple origins are
+# comma-separated: "https://ajaia-docs.vercel.app,http://localhost:5173".
+services:
+  - type: web
+    name: ajaia-docs-api
+    runtime: python
+    plan: free
+    rootDir: backend
+    # rootDir is backend/, so paths below are relative to backend/.
+    buildCommand: pip install -r requirements.txt
+    startCommand: uvicorn app.main:app --host 0.0.0.0 --port $PORT
+    healthCheckPath: /api/health
+    envVars:
+      # Match the Python version used locally / in the optional Dockerfile.
+      - key: PYTHON_VERSION
+        value: "3.12.3"
+      # Free tier has an ephemeral filesystem: SQLite data (ajaia.db) is lost
+      # whenever the service redeploys, restarts, or spins down after
+      # inactivity. That is fine for a demo. For durable data, provision a
+      # Postgres database (Render Postgres, Neon, Supabase, ...) and replace
+      # this value with its connection string, e.g.
+      #   postgresql://USER:PASSWORD@HOST:5432/DBNAME
+      # The backend accepts postgres:// and postgresql:// URLs and routes them
+      # through the pinned psycopg 3 driver; tables and seed users are created
+      # on startup.
+      - key: DATABASE_URL
+        value: sqlite:///./ajaia.db
+      # CORS allow-list for the browser UI. Placeholder must be updated to the
+      # deployed Vercel origin once the frontend exists.
+      - key: ALLOWED_ORIGINS
+        value: https://YOUR-FRONTEND.vercel.app
