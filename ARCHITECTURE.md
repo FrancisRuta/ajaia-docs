@@ -124,28 +124,28 @@ It needs zero runtime dependencies, supports the required formatting commands ou
 
 - **Backend**: **162 pytest tests** via `TestClient`, each with its own temp SQLite file through an app factory — real engine, sanitizer, and routing, no mocks. The original 122 cover auth 401s, CRUD and persistence across app instances, ordering, title/content validation and the 10 MB boundary in UTF-8 bytes, sanitization on all write paths, `.txt`/`.md`/`.docx` conversion (including malformed `.docx`), share grant/upsert/revoke/unknown email/self-share, the 403-vs-404 matrix, cascade deletes, error shapes, CORS, URL normalization, and seeding. The 40 v2 tests cover snapshots on create/upload/effective PATCH/restore, newest-first listing without content, version permissions and 404s for unrelated/missing documents or versions, per-user restore attribution, the 50-version prune, cascade/user deletion, PDF content/format/filename safety/permissions/no-mutation/500 failure paths (parsed with `pypdf`), and optional static serving (root/assets, `/api` precedence, invalid `FRONTEND_DIST`).
 - **Frontend**: `npm run typecheck` and `npm run build`, plus ad-hoc headless-Chromium/Playwright passes against the real backend covering autosave, overlapping/failed saves, Ctrl/Cmd+S, flushes, uploads, sharing, read-only/write UIs, 404s, delete, mobile layout, and v2 History/restore and PDF download. Those scripts are not committed; there is no committed automated frontend unit/E2E suite. Independent QA runs the final verification pass.
-- **Docs/deploy**: every README command, path, and endpoint was checked against the code; Render/Vercel/Docker configs match the real layout and entrypoint. The live v2 URL was verified through real public HTTP calls (page/assets, health, write, versions, restore, PDF) — see `LIVE_URL.md`. Config drift (e.g. `--env-file` needing `python-dotenv`, now pinned) is reported and fixed, not footnoted.
+- **Docs/deploy**: every README command, path, and endpoint was checked against the code; Render/Vercel/Docker configs match the real layout and entrypoint. The earlier single-origin tunnel and the final durable Render + Vercel + Neon deployment were verified through real public HTTP and browser checks (page/assets, health, CORS, write, versions, restore, PDF, read-only access, Neon persistence) — see `LIVE_URL.md`. Config drift (e.g. `--env-file` needing `python-dotenv`, now pinned) is reported and fixed, not footnoted.
 
 ## Deployment topology
 
 ```
-Live v2 (free, temporary)                   This machine (single origin)
-excited-...trycloudflare.com   ── HTTPS ─▶  cloudflared tunnel → 127.0.0.1:8010
-Cloudflare Quick Tunnel, no account          FastAPI serves / (built SPA) + /api
-                                             SQLite at data/live.db
+Live (free, durable) — no dependency on the developer's machine
+Vercel (Hobby)                            Render (free Python web service)
+https://ajaia-docs-ecru-gamma.vercel.app ──HTTPS──▶ https://ajaia-docs-api-mqwl.onrender.com
+Vite build in dist/                        rootDir backend; uvicorn app.main:app
+VITE_API_BASE_URL baked at build            ALLOWED_ORIGINS = exact Vercel origin
+                                           DATABASE_URL = Neon unpooled Postgres URL
+Neon (free Postgres, project                Render's own SQLite filesystem is ephemeral
+restless-bird-94774486)  ◀── psycopg 3 ──
 
-Durable free path (accounts required)
-Vercel (static CDN)                       Render (free Python web service)
-ajaia-docs.vercel.app   ── HTTPS ──▶     ajaia-docs-api.onrender.com
-Vite build in dist/                       rootDir backend; uvicorn app.main:app
-VITE_API_BASE_URL baked in at build       ALLOWED_ORIGINS must include Vercel origin
-                                          DATABASE_URL: Neon Postgres (durable)
-Neon (free Postgres)  ◀── psycopg 3 ──    Render's own SQLite is ephemeral
+Optional local demo (retired from production): built SPA + API in one Uvicorn process
+with FRONTEND_DIST, exposed by a free account-less Cloudflare Quick Tunnel; the tunnel
+and local process were stopped after the durable deployment was verified.
 ```
 
 **Single-origin mode** is an optional backend feature: when `FRONTEND_DIST` points at a built frontend, `main.create_app` validates that the directory exists, is a directory, and contains `index.html`, then mounts `StaticFiles(..., html=True)` at `/` **after** the API router. `/api/*` always resolves to the API (unknown API paths still 404 as JSON), and unknown non-API assets 404. With no `FRONTEND_DIST`, `/` is 404 and the API-only mode is unchanged. The built SPA must be compiled with an explicitly empty `VITE_API_BASE_URL` so it calls same-origin `/api`; an absent variable still defaults to `http://localhost:8000` for local dev. This removes CORS and the separate frontend host (and lets a free tunnel expose one port), at the cost of coupling frontend/backend versions and losing CDN caching/independent deploys. The SPA uses hash routing, so no history-mode rewrite is needed.
 
-**Free tunnel tradeoff**: Cloudflare Quick Tunnels are free and account-less, so the live URL required no provider credentials, but the URL is machine-bound, rotates on restart, and dies if the machine sleeps or loses network. It is for external testing. After the tunnel demo, the user asked for a deployment that persists when the local machine is off; the chosen free durable path is **Render + Vercel + Neon Postgres**. Render's free filesystem is ephemeral and Render's own free Postgres expires after 30 days under current terms, so Neon's free tier is the recommended durable database. GitHub Pages cannot host the FastAPI backend (static hosting only) and is not used. The durable path needs provider accounts and a git remote, which this environment does not have, so it is documented but not yet deployed. `backend/Dockerfile` remains an optional container alternative.
+**Free deployment tradeoff**: the first live URL was a free, account-less Cloudflare Quick Tunnel, which was useful for immediate testing but machine-bound: it rotated on restart and died if the machine slept or lost network. The user then asked for a deployment that persists when their machine is off, so the app moved to **Render (backend) + Vercel (frontend) + Neon free Postgres**. Render's free filesystem is ephemeral and Render's own free Postgres expires after 30 days under current terms, hence Neon for durable data. GitHub Pages cannot host the FastAPI backend (static hosting only) and is not used. Provider accounts and dashboard environment variables were completed by the user; the captain pushed the repository, linked Neon, and verified CORS, the deployed flows, and a write-through-to-Neon check. The old tunnel process and local backend were stopped once the durable stack passed. `backend/Dockerfile` remains an optional container alternative.
 
 Hash routing needs no rewrites; in split hosting `VITE_API_BASE_URL` is compiled in, so changing the backend URL requires a rebuild. On Render's free tier the filesystem is ephemeral and the service sleeps after inactivity, so SQLite is a demo store; Postgres is only a `DATABASE_URL` change (psycopg 3 pinned), with tables/seeds created on startup.
 
@@ -175,11 +175,11 @@ Built with AI agents coordinated through AgentTeams and split along the dependen
 - **v1 docs/deploy** agent: read the finished code first, then wrote README, ARCHITECTURE, Render/Vercel configs, the optional Dockerfile, and the root `.gitignore`; cross-checked commands and reported mismatches instead of editing application code.
 - **v2 backend** agent: `DocumentVersion` model, snapshot/prune/restore routes, `pdf_utils` (xhtml2pdf), optional static serving, and 40 new tests (162 total); verified with the full pytest suite.
 - **v2 frontend** agent: `HistoryPanel` + restore flow, `Export PDF` download, relative API base for same-origin builds, and client-side preview sanitizer; verified by typecheck, production build, and a real-browser pass.
-- **v2 deploy** agent: built the frontend with an empty `VITE_API_BASE_URL`, ran the single-origin app, exposed it through a free Cloudflare Quick Tunnel, and verified the public URL (recorded in `LIVE_URL.md`).
+- **v2 deploy** agent: built the frontend with an empty `VITE_API_BASE_URL`, ran the single-origin app, exposed it through a free Cloudflare Quick Tunnel, and verified the public URL. After the user asked for machine-independent persistence, the captain (with the user) moved the live app to Render + Vercel + Neon, linked Neon via the CLI, pushed the repo, and verified the durable stack; the tunnel was then stopped.
 - **v2 docs** agent: read the finished code, tests, and live URL, then updated README/ARCHITECTURE/frontend README and wrote `AI_WORKFLOW.md` and `SUBMISSION.md`; no application code.
 - **reviewer** role: a separate QA/verification task runs after documentation to independently exercise the app and review the deliverable — implementers do not approve their own work.
 
-Verification was evidence-based: test runs, build output, real HTTP/Playwright checks, and a code-first docs pass. Cross-cutting fixes went through the owning role (e.g. the `python-dotenv` finding was fixed by the captain, and the v2 live URL by the deploy agent). The durable Render + Vercel + Neon path is documented but pending provider credentials.
+Verification was evidence-based: test runs, build output, real HTTP/Playwright checks, direct Neon row checks, and a code-first docs pass. Cross-cutting fixes went through the owning role (e.g. the `python-dotenv` finding was fixed by the captain, and the v2 live URL by the deploy agent). The durable Render + Vercel + Neon deployment is live; the earlier tunnel is retired.
 
 ## v2 ideas
 

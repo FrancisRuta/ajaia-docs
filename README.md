@@ -80,7 +80,7 @@ Each side ships a `.env.example`; copy it to `.env`. Environment files are git-i
 | Database   | SQLite by default (`backend/ajaia.db`); Postgres via `DATABASE_URL` with `psycopg[binary]`                                                                                                                                 |
 | Frontend   | React 18, TypeScript 5.6, Vite 5 (only `react` / `react-dom` at runtime; no router library)                                                                                                                                |
 | Tests      | pytest 9 + httpx (162 tests); frontend verified with `tsc --noEmit`, `vite build`, and an ad-hoc headless-browser pass                                                                                                     |
-| Deployment | Durable free path: Render (backend, `render.yaml`) + Vercel (frontend, `frontend/vercel.json`) + Neon free Postgres; temporary live demo: single-origin runtime behind a free Cloudflare Quick Tunnel; optional Dockerfile |
+| Deployment | Live: Vercel (frontend) + Render (backend) + Neon free Postgres; optional Dockerfile; optional local single-origin + Quick Tunnel demo |
 
 ## Repository layout
 
@@ -90,7 +90,7 @@ ajaia-docs/
 ├── ARCHITECTURE.md           # design, tradeoffs, v2 ideas
 ├── AI_WORKFLOW.md            # how the project was produced with AI agents
 ├── SUBMISSION.md             # evaluator checklist, live URL, deliverables
-├── LIVE_URL.md               # current live URL, processes, verification, caveats
+├── LIVE_URL.md               # live URLs, stack, verification, caveats
 ├── render.yaml               # Render Blueprint: free Python web service for the backend
 ├── .gitignore                # Python, Node, SQLite, env files
 ├── backend/
@@ -263,9 +263,14 @@ There is no automated frontend unit/E2E suite in the repository. The UI was exer
 
 ### Durable deployment: Render + Vercel + Neon (recommended)
 
-The Quick Tunnel demo below is temporary and dies when this machine is off. For a **durable** free deployment that survives this machine being off, run the backend on Render, the frontend on Vercel, and a free Postgres database on **Neon** for persistence. All three have free tiers; no paid service is required. This is the deployment direction requested by the user after the initial tunnel demo was verified.
+**Live now (durable, free):**
 
-**Not yet deployed from this environment**: no Render/Vercel/Neon credentials or git remote are available here, so these steps are documented rather than executed. The current live URL is the temporary tunnel; the durable URLs should be recorded in [SUBMISSION.md](SUBMISSION.md) once provider accounts are connected.
+- App: <https://ajaia-docs-ecru-gamma.vercel.app>
+- API: <https://ajaia-docs-api-mqwl.onrender.com> (`/api/health` returns `{"status":"ok"}`)
+- Database: Neon free Postgres project `restless-bird-94774486` (branch `production`)
+- Source: <https://github.com/FrancisRuta/ajaia-docs> (`main`)
+
+The stack runs the backend on Render, the frontend on Vercel, and a free Postgres database on **Neon** for persistence, so it stays up when a local machine is off. All three have free tiers; no paid service is required. The earlier temporary Quick Tunnel demo was retired after this deployment was verified. Verification details are in [LIVE_URL.md](LIVE_URL.md).
 
 **Why Postgres**: Render's free web services have an **ephemeral filesystem** — a SQLite file is lost on every redeploy, restart, or spin-down, so demo documents would disappear. Render's own free Postgres is time-limited (it expires after 30 days under Render's current terms). Neon's free Postgres tier is therefore the recommended durable store. `DATABASE_URL` is the only change needed; the app creates tables and seed users on startup (no migrations).
 
@@ -273,8 +278,8 @@ The Quick Tunnel demo below is temporary and dies when this machine is off. For 
 
 Steps:
 
-1. **Create the database (Neon)**: sign up at Neon, create a project and database, and copy its Postgres connection string (it usually ends with `?sslmode=require`). Use it as Render's `DATABASE_URL`. Point it at an empty database; tables and seed users are created on first startup. `postgres://` and `postgresql://` URLs are accepted and routed through `psycopg[binary]`.
-2. **Push the repository**: create a GitHub (or GitLab) repository and push this folder. If it is not a git repository yet, run `git init`, add the remote, and make an initial commit.
+1. **Create the database (Neon)**: sign up at Neon, create a project and database, and copy its unpooled Postgres connection string (it usually ends with `?sslmode=require`). Use it as Render's `DATABASE_URL`. Point it at an empty database; tables and seed users are created on first startup. `postgres://` and `postgresql://` URLs are accepted and routed through `psycopg[binary]`.
+2. **Push the repository**: create a GitHub (or GitLab) repository and push this folder. The live source is already pushed to `main` at `FrancisRuta/ajaia-docs`.
 3. **Deploy the backend on Render**: **New → Blueprint**, pick the repository, and apply [render.yaml](render.yaml) (one free Python web service, root directory `backend`). Set `DATABASE_URL` to the Neon string. Leave `ALLOWED_ORIGINS` as the placeholder until the Vercel URL exists. Copy the resulting backend URL, e.g. `https://ajaia-docs-api.onrender.com`.
 4. **Deploy the frontend on Vercel**: **Add New → Project**, import the repository, set **Root Directory** to `frontend`, and add the build-time variable `VITE_API_BASE_URL=https://<your-render-service>.onrender.com` for Production (and Preview if used). Deploy. Copy the resulting frontend origin, e.g. `https://ajaia-docs.vercel.app`.
 5. **Sync CORS**: set Render's `ALLOWED_ORIGINS` to the **exact** Vercel production origin (scheme + host, no trailing slash; comma-separate multiple origins such as Preview URLs). Saving restarts the Render service. If `VITE_API_BASE_URL` later changes, redeploy the Vercel frontend; if the Vercel origin changes, update `ALLOWED_ORIGINS` again. The order matters: backend first, then frontend build, then `ALLOWED_ORIGINS`.
@@ -290,13 +295,11 @@ Steps:
 
 Render's free web service still sleeps after inactivity and cold-starts on the next request; this affects latency, not data, once Postgres is used. The detailed Render/Vercel configuration notes below match the Blueprint and [frontend/vercel.json](frontend/vercel.json).
 
-### Temporary live demo (current; free Quick Tunnel)
+### Temporary local demo (optional; free Quick Tunnel)
 
-**Live URL: <https://excited-screensavers-donation-worked.trycloudflare.com>** — the currently reachable demo, running as a **single-origin** app (built frontend served by the FastAPI process) behind a free, account-less **Cloudflare Quick Tunnel**. The public checklist was done through this URL (static page, assets, health, create/edit, versions, restore, PDF). Full details, process ids, verification, and stop/restart commands are in [LIVE_URL.md](LIVE_URL.md).
+The first live demo ran as a **single-origin** app (built frontend served by the FastAPI process) behind a free, account-less **Cloudflare Quick Tunnel**. That tunnel and its local backend were stopped once the durable Render + Vercel + Neon deployment was verified; its old `trycloudflare.com` URL is no longer active. This path remains useful for a local production-style demo, but it is **temporary and machine-bound**: the hostname changes whenever the tunnel restarts, the URL dies if the machine sleeps or loses network, and anyone with the URL can write documents because the demo has no real authentication.
 
-This URL is for external testing, **not a durable deployment**: it is **temporary and machine-bound**. The hostname changes whenever the tunnel restarts, the URL dies if this machine sleeps or loses network, and anyone with the URL can write documents because the demo has no real authentication. No paid service is used. The tunnel forwards only the app port; the DSH Web GUI and other local services are not exposed. Use the Render + Vercel + Neon path above for persistence when this machine is off.
-
-### Free single-origin runtime (what the live demo runs)
+### Free single-origin runtime (optional)
 
 Serving the built SPA and the API from one FastAPI process avoids a second host and CORS; it is the cheapest way to get a free public URL with a tunnel.
 
@@ -316,7 +319,7 @@ FRONTEND_DIST=../frontend/dist .venv/bin/python -m uvicorn app.main:app \
 cloudflared tunnel --url http://127.0.0.1:8010
 ```
 
-Open `http://127.0.0.1:8010` locally, or the printed tunnel URL publicly. `FRONTEND_DIST` is validated at startup (it must be a directory containing `index.html`); an invalid path fails fast with a clear error. `ALLOWED_ORIGINS` is not needed for same-origin requests. `cloudflared` is not vendored; if it is missing, download the release binary (see [LIVE_URL.md](LIVE_URL.md)). As a tunnel fallback, `npx localtunnel --port 8010` also works but is equally temporary. The exact scripts used for the live instance live in the git-ignored `.run/` directory (`start-backend.sh`, `start-tunnel.sh`). Any tunnel URL is ephemeral; use the Render + Vercel + Neon path above for a permanent deployment.
+Open `http://127.0.0.1:8010` locally, or the printed tunnel URL publicly. `FRONTEND_DIST` is validated at startup (it must be a directory containing `index.html`); an invalid path fails fast with a clear error. `ALLOWED_ORIGINS` is not needed for same-origin requests. `cloudflared` is not vendored; if it is missing, download the release binary from Cloudflare's releases. As a tunnel fallback, `npx localtunnel --port 8010` also works but is equally temporary. Scripts from the earlier demo remain in the git-ignored `.run/` directory (`start-backend.sh`, `start-tunnel.sh`). Any tunnel URL is ephemeral; use the Render + Vercel + Neon path above for the permanent deployment.
 
 ### Backend → Render: detailed configuration
 
@@ -326,7 +329,7 @@ Open `http://127.0.0.1:8010` locally, or the printed tunnel URL publicly. `FRONT
    - build command `pip install -r requirements.txt`
    - start command `uvicorn app.main:app --host 0.0.0.0 --port $PORT`
    - health check `/api/health`
-   - `PYTHON_VERSION=3.12.3`, `DATABASE_URL=sqlite:///./ajaia.db`, and an `ALLOWED_ORIGINS` placeholder
+   - `PYTHON_VERSION=3.12.3`, `DATABASE_URL` (Blueprint default `sqlite:///./ajaia.db`, overridden to Neon on the live service), and `ALLOWED_ORIGINS` (set to the exact Vercel origin on the live service)
 3. After the Vercel frontend exists (next section), set `ALLOWED_ORIGINS` on the Render service to the exact Vercel origin, e.g. `https://ajaia-docs.vercel.app`. Comma-separate multiple origins. Redeploy/restart after changing it.
 4. Note the backend URL, e.g. `https://ajaia-docs-api.onrender.com`; that becomes `VITE_API_BASE_URL` on Vercel.
 
@@ -369,8 +372,8 @@ It is a `python:3.12-slim` image that installs `requirements.txt` and runs `uvic
 - **No realtime collaboration**: no WebSockets/SSE, presence, cursors, or live updates. Autosave, flush-before-switch, and an in-flight revision guard protect a single tab's edits; across tabs/users the server is **last-write-wins**, so a later PATCH silently overwrites an earlier one. Version history preserves snapshots that can be restored, but there is no conflict detection, merging, or diff UI.
 - **Version history is automatic snapshots only**: at most 50 snapshots per document (older ones are pruned); no manual snapshot/naming, labels, comments, diff/compare view, per-version deletion, or configurable retention. An edit only snapshots when the title or sanitized content actually changes. Deleting a document deletes its history. Restore replaces the current state (it does not merge).
 - **PDF export is export only**: no PDF import; no images (the editor has no image support and `.docx` images are dropped); output is print/format-oriented rather than a pixel-perfect copy of the on-screen editor, and the built-in PDF fonts cover **Latin-1 only**, so Cyrillic, CJK, and other non-Latin text may render as boxes. Export does not create a version.
-- **SQLite on Render's free tier is ephemeral** (and the free service sleeps); use the Neon Postgres connection string for durable data. Postgres is supported but no migrations are provided.
-- **Live demo is temporary and unauthenticated**: the Cloudflare Quick Tunnel URL is free but machine-bound and changes when the tunnel restarts; anyone with the URL can create, edit, restore, and export documents. It is for external testing only — use the durable Render + Vercel path for anything permanent.
+- **SQLite on Render's free tier is ephemeral** (and the free service sleeps); the live deployment uses Neon Postgres for durable data. Postgres is supported but no migrations are provided.
+- **The live app is public and unauthenticated**: anyone with the Vercel URL can create, edit, restore, and export documents because `X-User-Id` is a demo identity. Use it for testing only and do not store sensitive data. The free Render/Vercel/Neon tiers have usage limits and Render sleeps on inactivity (first request may cold-start); no paid service is used.
 - **Uploads** are limited to `.txt`/`.md` (UTF-8) and `.docx` up to 10 MB. No `.pdf`, images, attachments, or other archive formats. `.docx` conversion is formatting-focused: images are dropped (and there is no image UI), tables are preserved as HTML but cannot be structurally edited from the toolbar, and complex Word features (footnotes, comments, headers/footers, custom styles) are not reproduced. Markdown support is basic (`fenced_code`, `sane_lists`); no Markdown tables or footnotes.
 - **Editor**: `contentEditable` + the legacy `document.execCommand`, so exact formatting behavior varies slightly by browser and there is no table/image/link insertion UI (imported `.docx` tables and safe links in pasted HTML are retained). Formatting controls are intentionally small.
 - **Sharing**: by seeded email only, two permission levels, no link sharing, no ownership transfer, no public documents.

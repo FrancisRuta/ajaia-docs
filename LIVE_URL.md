@@ -1,83 +1,50 @@
-# Live demo URL
+# Live deployment
 
-**Live URL:** https://excited-screensavers-donation-worked.trycloudflare.com
+**Live app:** https://ajaia-docs-ecru-gamma.vercel.app
 
-- Recorded: 2026-12-22T07:38:29Z (UTC)
-- Last public verification: 2026-12-22T07:38:29Z (UTC) — `GET /` → 200, `GET /api/health` → 200
-- This is a **free, account-less Cloudflare Quick Tunnel** running on this machine. It is temporary and has no uptime guarantee. See [Caveats](#caveats) and the durable Render + Vercel steps in [README.md](README.md#deployment-free-tier).
+**API:** https://ajaia-docs-api-mqwl.onrender.com (`/api/health` → `{"status":"ok"}`)
 
-## What is running
+- Last verified: 2026-12-22T08:27–08:30 UTC
+- This is the **durable** deployment. It does not depend on this machine being on.
+- The earlier temporary Cloudflare Quick Tunnel demo has been retired (both local processes were stopped); its old URL is no longer expected to work.
+
+## Stack
 
 | Component | Detail |
 | --- | --- |
-| App (frontend + API, single origin) | Uvicorn on `127.0.0.1:8010` — serves the built frontend at `/` and the API at `/api/*` |
-| Backend process | PID `63595` (detached session, survives the task), log `.run/backend.log` |
-| Tunnel process | `cloudflared` PID `63765`, log `.run/tunnel.log` |
-| Public route | `https://excited-screensavers-donation-worked.trycloudflare.com` → `http://127.0.0.1:8010` (only the app port is forwarded) |
-| Database | SQLite at `data/live.db` (persistent local file; `*.db` is gitignored) |
-| Built frontend | `frontend/dist/`, built with `VITE_API_BASE_URL=` (empty) so the app calls **same-origin** `/api/...` |
+| Frontend | Vercel (Hobby, free) at `https://ajaia-docs-ecru-gamma.vercel.app`; project root `frontend`; build-time `VITE_API_BASE_URL=https://ajaia-docs-api-mqwl.onrender.com` |
+| Backend | Render free web service `ajaia-docs-api-mqwl` at `https://ajaia-docs-api-mqwl.onrender.com`; root `backend`; `render.yaml` Blueprint |
+| Database | Neon free Postgres project `restless-bird-94774486`, branch `production` (org `org-cool-fire-30506759`); the app connects with the unpooled `DATABASE_URL` |
+| Source | https://github.com/FrancisRuta/ajaia-docs (`main`) |
+| CORS | Render `ALLOWED_ORIGINS=https://ajaia-docs-ecru-gamma.vercel.app` (exact origin) |
 
-Neither the DSH Web GUI (`127.0.0.1:3080`) nor any other local service is exposed: the tunnel forwards only port 8010, and the app binds to `127.0.0.1`.
+Environment variables live in the Render and Vercel dashboards, not in git. Locally, Neon also linked the repo: `.neon`, `.env.local` and `backend/.env` are gitignored and contain the connection string; the string is never printed in chat or committed.
 
-Runtime artifacts (all in gitignored `.run/`): `start-backend.sh`, `start-tunnel.sh`, `backend.pid`, `tunnel.pid`, `tunnel.url`, `backend.log`, `tunnel.log`, and the downloaded `bin/cloudflared`.
+## Verification performed on the durable stack
 
-## Verification performed through the public URL
+- **CORS:** preflight `OPTIONS /api/documents` with `Origin: https://ajaia-docs-ecru-gamma.vercel.app` → **200** with matching `Access-Control-Allow-Origin`; actual `GET /api/documents` with the Vercel origin → **200**.
+- **Frontend:** the Vercel page loads, its JS bundle contains the Render API URL and no `localhost` API references.
+- **Browser E2E (Playwright against the Vercel app):**
+  - users load from the Render API over CORS; default account is Alice;
+  - create/edit autosave reached **Saved**;
+  - History listed 3 snapshots, previewed an older one, and **Restore this version** reverted the editor;
+  - **Export PDF** downloaded `Durable E2E.pdf` (1,930 bytes, starts with `%PDF`);
+  - sharing Bob as **Can view** worked; Bob saw the document under Shared with me, got a read-only editor with no Save/Share, could preview history with no restore control, and exported a PDF (`Durable E2E.pdf`, 1,918 bytes);
+  - no page or console errors.
+- **Neon persistence:** the document created through the Vercel UI was read directly from Neon by the captain (4 snapshots), then deleted through the Render API. Deleting it also removed its versions and shares from Neon.
+- **Health:** `GET https://ajaia-docs-api-mqwl.onrender.com/api/health` → **200** `{"status":"ok"}`; `/` on the API host returning 404 is expected (the API serves `/api/*`; the UI is on Vercel).
+- The earlier tunnel deployment passed its own checks before it was retired; that evidence is retained in the AI workflow history and is not a claim about the current URLs.
 
-All checks were made against `https://excited-screensavers-donation-worked.trycloudflare.com`, not localhost.
+## Re-deploying / changing environment variables
 
-- `GET /` → **200** `text/html`, the built `index.html` (title “Ajaia Docs”), with hashed `/assets/...` references.
-- `GET /assets/index-DPIU4Jzn.js` → **200** `text/javascript`; `GET /assets/index-BSUy1iJD.css` → **200** `text/css`.
-- `GET /api/health` → **200** `{"status":"ok"}`.
-- `GET /api/users` with `X-User-Id: 1` → **200**, demo users returned.
-- `POST /api/documents` with `X-User-Id: 1` → **201** (write works through the tunnel). Created document `id=1`, title “Live smoke test”.
-- `PATCH /api/documents/1` → **200** (second version created).
-- `GET /api/documents/1/versions` → **200**, newest-first list with versions `2` and `1`.
-- `GET /api/documents/1/versions/1` → **200**, version detail includes content.
-- `POST /api/documents/1/versions/1/restore` → **200**, content restored to the v1 snapshot.
-- `GET /api/documents/1/export/pdf` with `X-User-Id: 1` → **200** `application/pdf` (~1.9 KB, starts with `%PDF-1.4`), `Content-Disposition: attachment; filename="Live-smoke-test.pdf"`.
-- The built JS bundle contains **no** `localhost` references, so the page has no mixed-content or localhost API calls; it uses relative same-origin `/api` paths.
-
-The “Live smoke test” document (owner Alice, user 1) remains in `data/live.db` as a visible write/history/PDF example for testers.
-
-## How to stop / restart
-
-Stop both processes:
-
-```bash
-cd /home/ffdruta/Projects/ajaia-docs
-kill "$(cat .run/backend.pid)" "$(cat .run/tunnel.pid)"
-```
-
-Restart the app (same port, same database):
-
-```bash
-cd /home/ffdruta/Projects/ajaia-docs
-bash .run/start-backend.sh     # writes .run/backend.pid, log .run/backend.log
-```
-
-Restart the tunnel (a **new** random `trycloudflare.com` hostname is assigned, so update this file):
-
-```bash
-cd /home/ffdruta/Projects/ajaia-docs
-bash .run/start-tunnel.sh      # writes .run/tunnel.pid, .run/tunnel.url, .run/tunnel.log
-```
-
-If cloudflared is missing (e.g. `.run/` was deleted), re-download it before starting:
-
-```bash
-mkdir -p .run/bin
-curl -sSL -o .run/bin/cloudflared https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64
-chmod +x .run/bin/cloudflared
-```
-
-To rebuild the frontend after source changes: `cd frontend && VITE_API_BASE_URL= npm run build` (the empty value is required; `frontend/.env` sets `http://localhost:8000` for local dev).
-
-To reset the live database (stop the backend first): delete `data/live.db`; it is recreated and seeded on next start.
+- **Frontend:** Vercel redeploys on pushes to `main`. `VITE_API_BASE_URL` is a build-time variable; changing it requires a redeploy. The root directory must stay `frontend`.
+- **Backend:** Render deploys from `main` using `render.yaml`. The live service overrides `DATABASE_URL` (Neon) and `ALLOWED_ORIGINS` in the dashboard; if the Blueprint is re-synced, ensure those values remain set. Render's free instance spins down after inactivity, so the first request can take 30–60 seconds.
+- **Database:** Neon Free includes 1 GB storage and 100 CU-hours per project; Render's free web filesystem is ephemeral, which is why Postgres is used for data that must survive.
+- **Schema:** the app creates tables and seeds the three demo users at startup; there are no migrations.
 
 ## Caveats
 
-- **Temporary and machine-bound.** Cloudflare Quick Tunnels are free and require no account, but they have no uptime guarantee. The URL changes every time `cloudflared` is restarted, dies if this machine sleeps/loses network, and only exists while both processes above are running. Do not treat this URL as a permanent deployment.
-- **Public and unauthenticated.** The demo app identifies users with a plain `X-User-Id` header and has no real login. Anyone with the URL can create, edit, restore, and export documents. Use it for testing only; do not store sensitive data.
-- **Durable hosting not provisioned here.** This environment has no Render/Vercel/Netlify credentials or CLIs and no git remote, so no provider deployment was made. For a permanent, free deployment, follow the Render (backend) + Vercel (frontend) instructions in [README.md](README.md#deployment-free-tier) — these require creating provider accounts and connecting a repository. Note Render's free tier has an ephemeral filesystem, so SQLite data resets unless Postgres is configured.
-- **Tunnel fallback.** If Cloudflare Quick Tunnels are unavailable, a free localtunnel can be used instead: `npx localtunnel --port 8010` (prints a new public URL; it also has no uptime guarantee).
-- **PDF export fonts.** The PDF renderer's built-in fonts cover Latin-1 only, so non-Latin scripts render as boxes in exported PDFs (known backend limitation, not a deployment issue).
+- **Demo identity only:** `X-User-Id` is trusted as-is; there are no passwords or sessions. The public URLs are unauthenticated — anyone with the link can create, edit, restore, and export documents. Test only; do not store sensitive data.
+- **Free tiers:** Render sleeps on inactivity; Neon and Vercel free tiers have usage/storage limits. No paid service is used.
+- **Known product limits:** 50 snapshots per document (oldest pruned), no diff/labels, no realtime collaboration, last-write-wins across tabs, PDF export is print-oriented with Latin-1 built-in fonts (non-Latin text may render as boxes), `.docx` images dropped.
+- **Local temporary demo (optional, not live):** the git-ignored `.run/` directory still has `start-backend.sh` / `start-tunnel.sh` for a free same-origin Cloudflare Quick Tunnel demo. Any such URL is temporary and machine-bound; it is not the production link.

@@ -1,23 +1,21 @@
 # Submission — Ajaia Docs v2
 
-A lightweight collaborative document editor with rich-text autosave, `.txt`/`.md`/`.docx` upload, seeded-user sharing, **document version history and restore**, and **PDF export**. Backend: FastAPI + SQLAlchemy (SQLite/Postgres). Frontend: React + TypeScript + Vite. This file is the evaluator-facing checklist: what is included, how to test it, what was verified, and what is explicitly pending or limited.
+A lightweight collaborative document editor with rich-text autosave, `.txt`/`.md`/`.docx` upload, seeded-user sharing, **document version history and restore**, and **PDF export**. Backend: FastAPI + SQLAlchemy (SQLite/Postgres). Frontend: React + TypeScript + Vite. This file is the evaluator-facing checklist: what is included, how to test it, what was verified, and what is limited.
 
 ## Live URL
 
 | Deployment | URL | Status |
 | --- | --- | --- |
-| Current temporary demo | **<https://excited-screensavers-donation-worked.trycloudflare.com>** | Live now, **temporary** (see caveat) |
-| Durable deployment | **`<FILL IN AFTER RENDER + VERCEL + NEON DEPLOYMENT>`** | **Pending** the user's Render/Vercel/Neon accounts |
+| Live app (frontend) | **<https://ajaia-docs-ecru-gamma.vercel.app>** | **Live, durable** |
+| Live API (backend) | **<https://ajaia-docs-api-mqwl.onrender.com>** (`/api/health`) | **Live, durable** |
+| Database | Neon Postgres project `restless-bird-94774486` (free tier) | **Durable** |
+| Source | <https://github.com/FrancisRuta/ajaia-docs> (`main`) | Public |
 
-The current URL is a **free Cloudflare Quick Tunnel** forwarding this machine's single-origin app (the FastAPI process serves the built frontend at `/` and the API at `/api`). It is **not a permanent deployment**:
+The live stack is **Render (backend) + Vercel (frontend) + Neon free Postgres**, all on free tiers. It does not require the developer's machine to be on or the original repository checkout to exist. GitHub Pages cannot host the FastAPI backend (static hosting only), so it was ruled out. Render's free web filesystem is ephemeral (SQLite would reset on redeploy/restart/spin-down) and Render's own free Postgres expires after 30 days under current terms, so Neon is used for durable data.
 
-- it requires this machine, the backend process, and the `cloudflared` process to stay running;
-- the hostname changes whenever the tunnel restarts, and the link dies if the machine sleeps or loses network;
-- it is public and unauthenticated — anyone with the URL can create, edit, restore, and export documents; use it for testing only and do not store sensitive data.
+The earlier free Cloudflare Quick Tunnel demo was retired once the durable stack passed verification; its old URL is no longer active. The live database was cleaned of verification documents and contains only the seeded demo users. Full stack details, environment variables, and verification are in [LIVE_URL.md](LIVE_URL.md).
 
-The durable free path chosen after the user asked for persistence when the local machine is off is **Render (backend) + Vercel (frontend) + Neon free Postgres**. GitHub Pages cannot host the FastAPI backend (static hosting only). It is **not yet deployed** from this environment because no Render/Vercel/Neon credentials or git remote are available. Steps, environment variables, CORS sync order and free-tier caveats are in [README.md](README.md#deployment-free-tier). Once the durable deployment is done, replace the placeholder above with its Vercel URL; details of the current tunnel are in [LIVE_URL.md](LIVE_URL.md).
-
-The live database contains one intentional example document, **“Live smoke test”** (owner Alice), with snapshots and a PDF export.
+The deployed app is public and unauthenticated — anyone with the link can create, edit, restore, and export documents; use it for testing only and do not store sensitive data.
 
 ## Demo accounts and identity
 
@@ -139,15 +137,16 @@ Local, git-ignored files: `backend/.env`, `backend/ajaia.db` (local dev DB), `ba
 | `frontend/index.html`, `package.json`, `package-lock.json`, `tsconfig.json`, `vite.config.ts` | App shell, dependencies, TypeScript/Vite config |
 | `frontend/vercel.json`, `frontend/.env.example`, `frontend/.gitignore` | Vercel build/output config, env template, local ignores |
 
-Local, git-ignored files: `frontend/.env` (sets localhost API for dev), `frontend/node_modules/`, `frontend/dist/` (the current same-origin production build served by the live app), caches.
+Local, git-ignored files: `frontend/.env` (sets localhost API for dev), `frontend/node_modules/`, `frontend/dist/` (local production build), caches.
 
 ### Deployment/runtime artifacts
 
-- `LIVE_URL.md` documents the current free Quick Tunnel deployment; the running processes are recorded there and in the git-ignored `.run/` directory: `start-backend.sh`, `start-tunnel.sh`, `backend.pid`, `tunnel.pid`, `tunnel.url`, `backend.log`, `tunnel.log`, and `bin/cloudflared`.
-- The live SQLite database is the git-ignored `data/live.db`; it contains the intentional “Live smoke test” document.
-- Durable deployment configuration is shipped (`render.yaml`, `frontend/vercel.json`), but **no Render/Vercel/Neon deployment has been made**.
+- `LIVE_URL.md` documents the durable Vercel + Render + Neon deployment, verification, and caveats.
+- Deployment configuration is in the repository (`render.yaml`, `frontend/vercel.json`). The live provider environment variables (`DATABASE_URL`, `ALLOWED_ORIGINS`, `VITE_API_BASE_URL`) are configured in the Render and Vercel dashboards, not committed.
+- Neon also linked this checkout: `.neon`, `.env.local`, and `backend/.env` are gitignored (the local Neon connection string is never printed or committed).
+- The retired Quick Tunnel's git-ignored runtime files remain under `.run/` and its old SQLite data under `data/live.db`; they are not part of the live deployment.
 
-Not part of the deliverable: virtualenvs, `node_modules`, Python/JS caches, local `.env` files, SQLite files, `.run/`, and `frontend/dist` are intentionally git-ignored/generated. The repository has not been pushed to a remote.
+Not part of the deliverable: virtualenvs, `node_modules`, Python/JS caches, local `.env` files, SQLite files, `.run/`, and `frontend/dist` are intentionally git-ignored/generated. The repository is pushed to `origin/main`.
 
 ## Verification evidence
 
@@ -174,20 +173,26 @@ VITE_API_BASE_URL= npm run build
 
 The same-origin build is required for the live single-origin app; the built JS bundle contains **no** `localhost` references.
 
-### Live URL checks — PASS (temporary tunnel)
+### Live URL checks — PASS (durable deployment)
 
-Deploy-agent verification at 2026-12-22T07:38:29Z, against the public hostname: `GET /` 200 (built index), hashed JS/CSS assets 200, `GET /api/health` 200, `GET /api/users` 200, `POST /api/documents` 201, `PATCH` 200 (second snapshot), versions list/detail 200, restore 200, PDF export 200 `application/pdf` with attachment filename. Details in [LIVE_URL.md](LIVE_URL.md).
+Verified on 2026-12-22 at ~08:27–08:30 UTC against the Vercel and Render public URLs:
 
-Docs re-check at 2026-12-22T07:45:35Z, also through the public URL: `GET /` 200 `text/html`; `GET /api/health` 200 `{"status":"ok"}`; `GET /api/documents/1/versions` 200 newest-first list; `GET /api/documents/1/export/pdf` 200 `application/pdf` (1943 bytes, starts `%PDF-`), `Content-Disposition: attachment; filename="Live-smoke-test.pdf"`; public index references hashed `/assets/index-DPIU4Jzn.js` and `/assets/index-BSUy1iJD.css`; built bundle has no `localhost`.
+- CORS preflight `OPTIONS /api/documents` from `https://ajaia-docs-ecru-gamma.vercel.app` → 200 with matching `Access-Control-Allow-Origin`; `GET /api/documents` with `X-User-Id: 1` and the Vercel origin → 200.
+- `GET https://ajaia-docs-api-mqwl.onrender.com/api/health` → 200 `{"status":"ok"}`; `/` on the API host returns 404 by design (API only).
+- Playwright against the Vercel app: users load over CORS; create/edit autosave reaches Saved; History lists 3 snapshots and previews an older one; Restore reverts the editor; Export PDF downloads a valid PDF (`Durable E2E.pdf`, 1,930 bytes, `%PDF`); sharing Bob as Can view works; Bob gets a read-only editor with no Save/Share/restore control and can still preview history and export a PDF (1,918 bytes); no page or console errors.
+- Neon persistence: the document created through the Vercel UI was read directly from Neon (4 snapshots), then deleted through the Render API; Neon showed zero documents, versions and shares afterward.
+
+The earlier temporary tunnel passed its own checks at 07:38–07:45 UTC; it has been stopped and is not the live deployment.
 
 ### Browser/UI evidence
 
-Temporary Playwright/headless-Chromium passes against the real backend were used by the frontend and QA roles for the original flows and for v2 History/list/preview/restore and PDF download. Those scripts are **not committed**. The three screenshots in `docs/screenshots/` were regenerated for this submission in headless Chromium against the live single-origin app with no page errors; `editor.png` shows the History panel open with a selected snapshot and the Export PDF button.
+Temporary Playwright/headless-Chromium passes against the real backend were used by the frontend and QA roles for the original flows and for v2 History/list/preview/restore and PDF download. Those scripts are **not committed**. The three screenshots in `docs/screenshots/` were regenerated for this submission in headless Chromium against the then-live single-origin demo app with no page errors; `editor.png` shows the History panel open with a selected snapshot and the Export PDF button.
 
 ### QA status
 
 - v1 independent QA: **PASS** with 117 tests (v1 team record), before the `.docx`/10 MB follow-up.
 - v2 independent QA: **PASS** after the docs task, no blocking defects. Evidence: 162 backend tests pass; 75/75 black-box HTTP checks (version history, permissions, 55→50 retention, cascade delete, PDF export, static serving, upload boundaries); 61/61 Playwright browser checks (history/preview/restore, pending-edit flush, no stale PATCH after restore, read-only restrictions, PDF download, original flows, mobile, zero page errors); live tunnel passed 19/19 API and 10/10 browser checks; docs/inventory checks pass (49 paths exist, links resolve, counts match). Three non-blocking doc wording nits were fixed by the captain; QA made no application-code changes.
+- Durable deployment verification (captain, after QA): CORS + health + Vercel Playwright checks and direct Neon row verification passed; see "Live URL checks — PASS (durable deployment)" above and [LIVE_URL.md](LIVE_URL.md).
 
 ## Mapping of the user's asks
 
@@ -195,23 +200,23 @@ Temporary Playwright/headless-Chromium passes against the real backend were used
 | --- | --- |
 | Document version history | `DocumentVersion` model; automatic snapshots on create/upload/effective PATCH/restore, 50-version retention, newest-first list, snapshot preview, restore (owner/write) and read-only history; `GET /api/documents/{id}/versions`, `GET .../versions/{version_id}`, `POST .../restore`; History panel; 17 version tests plus frontend checks. Documented in README/ARCHITECTURE/frontend README. |
 | PDF export | `GET /api/documents/{id}/export/pdf` using `xhtml2pdf`, sanitize-before-render, safe ASCII filename, 500 on renderer failure, no mutation/new version; **Export PDF** button for owner/read/write; 16 tests. Latin-1 limitation stated. |
-| Free live URL | Currently live on a free, account-less Cloudflare Quick Tunnel at the URL above; exposes the single-origin app with real verification evidence. Marked clearly temporary. |
+| Free live URL | Durable free deployment live at <https://ajaia-docs-ecru-gamma.vercel.app> (Vercel) with the API at <https://ajaia-docs-api-mqwl.onrender.com> (Render) and Neon Postgres persistence. Verified end-to-end. |
 | AI workflow note | [`AI_WORKFLOW.md`](AI_WORKFLOW.md): AgentTeams phases/roles, plugin 0.1.32→0.1.34 issue and fallback, parallel build, `.docx`/10 MB iteration, v2, verification philosophy, AI vs captain/human, constraints, and what was not run. |
 | `SUBMISSION.md` | This file: live URL/caveat, accounts, step-by-step tests, inventory, evidence, limits, ask mapping. |
 | Preserve original functionality | All original 122 backend tests pass alongside 40 new (162 total); frontend typecheck/build and browser checks cover editing/autosave, sharing, uploads, account switching, hash routing, failures and mobile. |
-| Durable deployment when the local machine is off (follow-up) | Render + Vercel + Neon free path documented with steps, env vars and CORS order; GitHub Pages ruled out; **pending provider accounts**, current live URL remains the temporary tunnel. |
-| Free-of-charge constraint | No paid services used. Tunnel, Render, Vercel and Neon free tiers; no account signups or credentials were used in this environment. |
+| Durable deployment when the local machine is off (follow-up) | **Completed**: Render + Vercel + Neon free stack live; data persisted in Neon; GitHub Pages ruled out; environment variables set in provider dashboards; source pushed to GitHub `main`. |
+| Free-of-charge constraint | No paid services used: Render free web service, Vercel Hobby, Neon Free. The retired tunnel was also free. Provider accounts were created by the user and no paid plan was selected. |
 
 ## Constraints, limitations, and non-goals
 
-- **Free of charge**: all work and the current live demo use free tooling/tiers. The durable Render + Vercel + Neon path is free-tier only; Render free services may sleep/cold-start, and provider terms (including free-tier expiry) should be checked before relying on them.
-- **No real authentication**: `X-User-Id` is trusted as-is; no passwords, sessions, OAuth, signup, or rate limiting. The public tunnel is therefore open to writes — test only.
+- **Free of charge**: all work and the live deployment use free tooling/tiers (Render free web service, Vercel Hobby, Neon Free). Render free services may sleep/cold-start, and free-tier quotas/terms should be checked before relying on them.
+- **No real authentication**: `X-User-Id` is trusted as-is; no passwords, sessions, OAuth, signup, or rate limiting. The public deployment is open to writes — test only.
 - **No realtime collaboration**: no WebSockets/SSE, presence, cursors, or conflict detection. Across tabs/users the server is **last-write-wins**; version history provides snapshots/restore, not merging or diffs.
 - **Version history limits**: automatic snapshots only, max 50 per document (oldest pruned), no manual labels, diff/compare, comments, or per-version deletion. Deleting a document deletes its history; restoring replaces the current state (the pre-restore state is recoverable only while within the 50-snapshot cap).
 - **PDF limits**: print/format-oriented, no images, Latin-1 built-in fonts only (non-Latin text may render as boxes), no PDF import.
 - **Upload limits**: `.txt`/`.md` (UTF-8) and `.docx` only, ≤10 MB; `.docx` images dropped, complex Word features not reproduced; no `.pdf`/images/archives.
 - **Editor limits**: `contentEditable` + legacy `execCommand`; no table/image/link insertion UI; imported tables and safe links are retained.
 - **Sharing limits**: seeded emails only, `read`/`write`, no link sharing, ownership transfer, or public-document mode.
-- **Data/storage**: SQLite locally and on Render is ephemeral; durable data requires Neon/Postgres. No migrations (`create_all` only); no search/pagination/tags/notifications/audit log.
+- **Data/storage**: the live app uses Neon Postgres; SQLite remains the local default and is ephemeral on Render. No migrations (`create_all` only); no search/pagination/tags/notifications/audit log.
 - **Testing limits**: no committed automated frontend test suite or CI; browser scripts were ad hoc (the v2 QA result is recorded above).
-- **Deployment limits**: current live URL is a temporary machine-bound tunnel; durable Render + Vercel + Neon deployment is **pending accounts**, not completed. GitHub Pages cannot host the backend. Render's free filesystem is ephemeral (SQLite data is lost on redeploy/restart/spin-down) and Render's own free Postgres expires after 30 days under current terms, which is why Neon is recommended.
+- **Deployment limits**: live on free Render + Vercel + Neon. Render's free filesystem is ephemeral (SQLite data is lost on redeploy/restart/spin-down) and Render's own free Postgres expires after 30 days under current terms, which is why Neon is used. Render free services sleep on inactivity (first request may cold-start). GitHub Pages cannot host the backend.
